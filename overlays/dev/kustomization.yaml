@@ -9,4 +9,4 @@ labels:
     includeSelectors: false
 images:
   - name: ghcr.io/cstpeace0191/todo-lab
-    newTag: main   # 첫 승격 PR 이 커밋 SHA 로 교체
+    newTag: 4d6a64171854c0eb053b898d91b2bd388e606cb1 # 첫 승격 PR 이 커밋 SHA 로 교체
