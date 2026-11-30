@@ -9,4 +9,4 @@ labels:
     includeSelectors: false
 images:
   - name: ghcr.io/cstpeace0191/todo-app-fastapi
-    newTag: main   # 첫 승격 PR 이 커밋 SHA 로 교체
+    newTag: 605d8b8fbab0186fb7540cdd2cdc6f6e7ddba317 # 첫 승격 PR 이 커밋 SHA 로 교체
