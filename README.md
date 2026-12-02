@@ -9,7 +9,7 @@ todo-lab-config_kustomize/
 ├── base/                        # 공통 Deployment(todo-app :3000) · Service(ClusterIP :80 → 3000)
 ├── overlays/
 │   ├── dev/kustomization.yaml   # todo-dev  · 자동 Sync
-│   ├── stg/kustomization.yaml   # todo-stg  · 자동 Sync
+│   ├── stg/kustomization.yaml   # todo-stg  · 수동 Sync (자동이면 Hook 이 즉시 dev 를 지움)
 │   └── prod/kustomization.yaml  # todo-prod · LoadBalancer · 메모리 512Mi · 수동 Sync
 ├── argocd/
 │   ├── project.yaml             # AppProject todo — 허용 저장소 · todo-* 네임스페이스 · prod Sync Window
@@ -23,7 +23,7 @@ todo-lab-config_kustomize/
 |---|---|---|
 | dev | App 저장소 `ci-build-promote-publish.yml` (main push → 검사 · 빌드 · publish 성공 후 자동) | 새 이미지 `ghcr.io/cstpeace0191/todo-lab:<SHA>` → `overlays/dev` newTag PR |
 | stg · prod | 사람이 수동 실행 (`target_env`, `image_tag`) | 검증된 SHA 로 `overlays/stg` · `overlays/prod` PR |
-| 반영 | Argo CD | dev · stg 는 자동 Sync, prod 는 `argocd app sync todo-prod` |
+| 반영 | Argo CD | dev 는 자동 Sync, stg · prod 는 수동 Sync (`argocd app sync todo-kustomize-<env>`) |
 | 롤백 | 사람 | 승격 PR 의 머지 커밋을 `git revert` |
 
 초기 `newTag: main` 은 publish job 이 SHA 태그와 함께 붙이는 가변 태그입니다. 첫 승격 PR 부터 커밋 SHA 로 바뀝니다.
@@ -72,22 +72,23 @@ todo-lab-config_kustomize/
 
 | 설정 | 값 | 이유 |
 |---|---|---|
-| `sourceRepos` | 이 저장소만 | 다른 저장소의 매니페스트가 섞여 배포되는 것을 막음 |
+| `sourceRepos` | `todo-lab-config_kustomize` · `todo-lab-config_helm` 두 저장소만 | 그 밖의 저장소 매니페스트가 섞여 배포되는 것을 막음. `_helm` 도 허용하는 이유는 config-switch 전환 중 이전 저장소 앱을 정리하기 위해 |
 | `destinations` | 같은 클러스터의 `todo-*` 네임스페이스만 | `kube-system` · `argocd` 등을 건드리지 못하게 |
 | `clusterResourceWhitelist` | Namespace 만 | `CreateNamespace=true` 에 필요한 최소한 |
-| `namespaceResourceWhitelist` | Deployment · Service 만 | 그 외(Secret · Ingress 등)가 들어오면 Sync 거부 → 필요하면 여기에 추가 |
-| `syncWindows` | `todo-prod` 는 평일 10:00 KST 부터 8시간만 허용, `manualSync: true` | 운영 배포 시간 통제. 창 밖이어도 사람의 수동 Sync 는 허용 |
+| `namespaceResourceWhitelist` | Deployment · Service · ServiceAccount · batch/Job | 그 외(Secret · Ingress 등)가 들어오면 Sync 거부 → 필요하면 여기에 추가. ServiceAccount · Job 은 PostSync Hook(`todo-lab-config_kustomize.md` 9절) 용 |
+| `syncWindows` | `todo-*-prod`(`todo-kustomize-prod`) 는 평일 10:00 KST 부터 8시간만 허용, `manualSync: true` | 운영 배포 시간 통제. 창 밖이어도 사람의 수동 Sync 는 허용 |
 
-**`applicationset.yaml` — ApplicationSet `todo` (Application 3개를 찍어내는 틀)**
+**`applicationset.yaml` — ApplicationSet `todo-kustomize` (Application 3개를 찍어내는 틀)**
 
-- `list` generator 의 `env: dev · stg · prod` 마다 Application `todo-{{.env}}` 를 만듭니다.
+- `list` generator 의 `env: dev · stg · prod` 마다 Application `todo-kustomize-{{.env}}` 를 만듭니다 (`todo-kustomize-dev` · `-stg` · `-prod`).
   - source: 이 저장소 `main` 의 `overlays/{{.env}}`
   - destination: 네임스페이스 `todo-{{.env}}`
 - 세 Application 을 따로 쓰면 오타 · 설정 차이가 생기기 쉬워, 하나의 템플릿으로 통일했습니다. 환경을 추가할 때는 `elements` 에 한 줄 + overlay 폴더 하나면 됩니다.
-- `templatePatch` 로 **`auto: true` 인 dev · stg 에만** `automated` (prune · selfHeal) 를 붙입니다.
+- `templatePatch` 로 **`auto: true` 인 dev 에만** `automated` (prune · selfHeal) 를 붙입니다. stg 가 자동이면 Sync 즉시 PostSync Hook(`todo-lab-config_kustomize.md` 9절)이 dev 를 지우므로 stg · prod 는 수동입니다.
   - `prune` — Git 에서 지운 리소스를 클러스터에서도 삭제
   - `selfHeal` — 누가 `kubectl edit` 로 바꿔도 Git 상태로 되돌림 (drift 방지)
-  - prod 는 automated 가 없어 머지돼도 **OutOfSync 로 대기** → 사람이 Sync (승인 단계)
+  - stg · prod 는 automated 가 없어 머지돼도 **OutOfSync 로 대기** → 사람이 Sync (승인 단계)
+- `finalizers: resources-finalizer.argocd.argoproj.io` — Application 이 삭제되면 배포한 Deployment · Service 까지 삭제 (Hook · config-switch 가 앱을 지울 때 필요)
 - `CreateNamespace=true` — 네임스페이스를 미리 만들 필요 없음
 - `retry` 2회 — 계속 실패하면 phase `Failed` → `notifications-cm.yaml` 의 알림 트리거
 
@@ -95,6 +96,7 @@ todo-lab-config_kustomize/
 
 - `argocd/` 폴더 자체를 Application `todo-root` 로 등록합니다. 이후 `project.yaml` · `applicationset.yaml` 수정도 **PR 머지만으로** 반영됩니다 (`kubectl apply` 불필요).
 - `project: default` 를 씁니다 — `todo` 프로젝트를 만드는 앱이 `todo` 프로젝트 안에 있을 수 없기 때문입니다. `prune: false` 로 실수로 파일을 지워도 ApplicationSet 이 통째로 사라지지 않게 했습니다.
+- **PostSync Hook(`todo-lab-config_kustomize.md` 9절) · todo-lab9 의 config-switch 와 함께 쓰지 않습니다.** `selfHeal` 이 Hook 이 지운 `elements` 를 Git 상태로 되돌려 앱이 다시 생깁니다.
 
 **`notifications-cm.yaml` (선택)** — Sync 실패 시 GitHub `repository_dispatch` (`argocd-sync-failed`) 이벤트를 보냅니다. `argocd-notifications-secret` 에 `github-token` 을 넣어야 동작합니다.
 
@@ -172,16 +174,16 @@ kubectl -n argocd label secret repo-todo-lab-config argocd.argoproj.io/secret-ty
 이 저장소를 clone 한 폴더에서:
 
 ```bash
-kubectl apply -f argocd/project.yaml -f argocd/applicationset.yaml
-# 또는 App of Apps 하나만:  kubectl apply -f argocd/root-app.yaml
+kubectl apply -f argocd/env-cleanup-rbac.yaml -f argocd/project.yaml -f argocd/applicationset.yaml   # RBAC · Project 먼저 (`todo-lab-config_kustomize.md` 9절)
+# config-switch 를 쓰면 대신:  kubectl apply -f <todo-lab9>/argocd/config-switch.yaml
 
 argocd app list
-# todo-dev   Synced  Healthy  Auto-Prune
-# todo-stg   Synced  Healthy  Auto-Prune
-# todo-prod  OutOfSync Missing Manual       ← prod 는 사람이 Sync 할 때까지 대기
+# todo-kustomize-dev   Synced     Healthy  Auto-Prune   ← dev 만 자동 Sync
+# todo-kustomize-stg   OutOfSync  Missing  Manual
+# todo-kustomize-prod  OutOfSync  Missing  Manual       ← stg · prod 는 사람이 Sync 할 때까지 대기
 ```
 
-`argocd app get todo-dev` · `kubectl get deploy,pods,svc -n todo-dev` 로 이미지 · 상태를 확인합니다.
+`argocd app get todo-kustomize-dev` · `kubectl get deploy,pods,svc -n todo-dev` 로 이미지 · 상태를 확인합니다.
 
 ---
 
@@ -210,7 +212,7 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
       ▼
  ⑤ Argo CD (GKE 안)   3분마다 main 을 Pull (또는 Refresh)
       overlays/dev 렌더링 결과 ≠ 클러스터 상태 → OutOfSync
-      todo-dev 는 automated → 자동 Sync → 새 ReplicaSet → 노드가 ghcr 에서 이미지 pull
+      todo-kustomize-dev 는 automated → 자동 Sync → 새 ReplicaSet → 노드가 ghcr 에서 이미지 pull
       readiness probe 통과 → Synced · Healthy
 ```
 
@@ -232,14 +234,14 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
 # stg
 gh workflow run ci-build-promote-publish.yml -R cstpeace0191/todo-lab9 --ref main \
   -f target_env=stg -f image_tag=<dev 에서 검증한 SHA>
-# → check-inputs · promote 만 실행 (빌드 · publish 는 skipped) → PR "promote(stg)" → 머지 → todo-stg 자동 Sync
+# → check-inputs · promote 만 실행 (빌드 · publish 는 skipped) → PR "promote(stg)" → 머지 → argocd app sync todo-kustomize-stg (수동, 성공하면 Hook 이 dev 삭제)
 
 # prod
 gh workflow run ci-build-promote-publish.yml -R cstpeace0191/todo-lab9 --ref main \
   -f target_env=prod -f image_tag=<같은 SHA>
-# → PR "promote(prod)" → 머지 → todo-prod 는 OutOfSync 로 대기
-argocd app sync todo-prod      # 사람이 승인 = Sync (평일 10~18시 KST 창, manualSync 허용)
-argocd app wait todo-prod --health --timeout 300
+# → PR "promote(prod)" → 머지 → todo-kustomize-prod 는 OutOfSync 로 대기 (Sync 성공 시 Hook 이 dev · stg 삭제)
+argocd app sync todo-kustomize-prod      # 사람이 승인 = Sync (평일 10~18시 KST 창, manualSync 허용)
+argocd app wait todo-kustomize-prod --health --timeout 300
 ```
 
 GUI: todo-lab9 → Actions → **CI · Publish · Promote** → **Run workflow** → `target_env` · `image_tag` 입력.
@@ -254,6 +256,8 @@ GUI: todo-lab9 → Actions → **CI · Publish · Promote** → **Run workflow**
 | stg | #5 (workflow_dispatch run 46559582712) | 자동 Sync | port-forward → `/api/greeting` OK |
 | prod | #6 (workflow_dispatch run 46569594736) | `argocd app sync todo-prod` | `http://34.64.252.42/api/greeting` OK |
 
+> 이 표는 당시 구성(ApplicationSet `todo`, 앱 `todo-dev/stg/prod`, dev · stg 자동 Sync) 기준의 기록입니다. 지금은 앱 이름이 `todo-kustomize-<env>` 이고 stg 도 수동 Sync 입니다.
+
 세 환경 모두 `ghcr.io/cstpeace0191/todo-lab:8c4095e3f08b7ebb0e39ab75675a0740bc0c0a42` — Synced · Healthy.
 
 > prod 의 LoadBalancer 는 **HTTP(80) 만** 엽니다. 브라우저가 `https://` 로 자동 전환하면 "This site can't be reached" 가 나므로 `http://<EXTERNAL-IP>` 로 직접 입력합니다.
@@ -262,14 +266,14 @@ GUI: todo-lab9 → Actions → **CI · Publish · Promote** → **Run workflow**
 
 ```bash
 argocd app list                                         # SYNC STATUS · HEALTH
-argocd app get todo-stg --refresh                       # 머지 직후 바로 반영하고 싶을 때
+argocd app get todo-kustomize-stg --refresh                       # 머지 직후 바로 반영하고 싶을 때
 kubectl get deploy todo-app -n todo-stg -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
 kubectl port-forward -n todo-stg svc/todo-app 8082:80   # dev · stg 는 ClusterIP
 curl http://localhost:8082/api/greeting
 ```
 
 - **롤백**: 해당 승격 PR 의 머지 커밋을 `git revert` (GitHub PR 화면의 **Revert** 버튼) → 머지 → Argo CD 가 이전 SHA 로 Sync (prod 는 다시 수동 Sync).
-- 클러스터에서 `kubectl set image` 같은 직접 수정은 dev · stg 에서 `selfHeal` 로 되돌려집니다. 변경은 항상 이 저장소의 PR 로 합니다.
+- 클러스터에서 `kubectl set image` 같은 직접 수정은 dev 에서 `selfHeal` 로 되돌려지고, stg · prod 는 OutOfSync 로 표시됩니다. 변경은 항상 이 저장소의 PR 로 합니다.
 
 ### 3-5. 필요한 자격 증명 정리
 

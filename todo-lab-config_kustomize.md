@@ -289,7 +289,7 @@ kustomize edit set image ghcr.io/cstpeace0191/todo-lab=ghcr.io/cstpeace0191/todo
 
 ## 8. dev · stg · prod 모두 수동 Sync 로 통일하기
 
-기본 구성은 dev · stg 는 **자동 Sync**, prod 는 **수동 Sync** 입니다. 세 환경 모두 사람이 반영 시점을 정하도록 바꾸면 아래와 같이 동작합니다.
+처음 구성은 dev · stg 가 **자동 Sync**, prod 가 **수동 Sync** 였습니다 (지금 저장소 파일은 9 · 10절에 따라 dev 만 자동). 세 환경 모두 사람이 반영 시점을 정하도록 바꾸면 아래와 같이 동작합니다.
 
 | 환경 | 기본 | 수동 통일 후 |
 |---|---|---|
@@ -457,7 +457,7 @@ Job 은 argocd 네임스페이스의 리소스를 고쳐야 해서 권한이 필
 
 - 이 권한은 ServiceAccount `env-cleanup` (todo-stg · todo-prod 네임스페이스)에만 바인딩됩니다.
 - AppProject 의 destination 이 `todo-*` 로 제한돼 있어 argocd 네임스페이스 리소스는 앱 매니페스트에 넣을 수 없습니다. 그래서 Role · RoleBinding 은 `argocd/` 폴더에서 관리합니다.
-- **그래도 `overlays/stg` · `prod` 를 수정할 수 있는 사람은 Job 을 통해 ApplicationSet 을 patch 할 수 있습니다.** 이 두 폴더의 변경은 PR 리뷰 · 승인 대상으로 취급하세요. (`todo-prod` 는 삭제 대상이 아니라서 Application `todo-prod` 에는 권한이 없습니다.)
+- **그래도 `overlays/stg` · `prod` 를 수정할 수 있는 사람은 Job 을 통해 ApplicationSet 을 patch 할 수 있습니다.** 이 두 폴더의 변경은 PR 리뷰 · 승인 대상으로 취급하세요. (prod 는 삭제 대상이 아니라서 Application `todo-kustomize-prod` 에는 권한이 없습니다.)
 
 ### 9-5. 적용 순서 (순서가 중요합니다)
 
