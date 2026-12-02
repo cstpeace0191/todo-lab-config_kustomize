@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: todo-prod
 resources:
   - ../../base
+  - ../../hooks/cleanup-previous      # Sync 성공 후 이전 단계(dev · stg) 앱 삭제
 labels:
   - pairs:
       app.kubernetes.io/environment: prod
@@ -11,6 +12,13 @@ images:
   - name: ghcr.io/cstpeace0191/todo-lab
     newTag: 8c4095e3f08b7ebb0e39ab75675a0740bc0c0a42 # 첫 승격 PR 이 커밋 SHA 로 교체
 patches:
+  - target:
+      kind: Job
+      name: cleanup-previous-envs
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: dev stg
   - target:
       kind: Service
       name: todo-app

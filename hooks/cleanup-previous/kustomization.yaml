@@ -1,0 +1,7 @@
+# PostSync Hook: 이 앱의 Sync 가 성공(Healthy)한 뒤 이전 단계 앱을 삭제한다.
+# overlays/stg · prod 가 가져가서 REMOVE_ENVS 만 덮어쓴다 (stg → "dev", prod → "dev stg").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccount.yaml
+  - job.yaml

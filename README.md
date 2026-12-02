@@ -1,11 +1,11 @@
-# todo-lab-config
+# todo-lab-config_kustomize
 
 [getting-started-todo-app-fastapi](https://github.com/cstpeace0191/getting-started-todo-app-fastapi) 의 **Config 저장소**입니다 (보충자료 Lab 4).
 클러스터가 따라야 할 상태(Kubernetes 매니페스트)만 담고, 앱 소스 코드는 담지 않습니다.
 Argo CD 가 이 저장소를 Pull 해서 클러스터에 동기화합니다.
 
 ```
-todo-lab-config/
+todo-lab-config_kustomize/
 ├── base/                        # 공통 Deployment(todo-app :3000) · Service(ClusterIP :80 → 3000)
 ├── overlays/
 │   ├── dev/kustomization.yaml   # todo-dev  · 자동 Sync
@@ -38,13 +38,13 @@ todo-lab-config/
 | 저장소 | 담는 것 | 바뀌는 계기 | 쓰기 권한 |
 |---|---|---|---|
 | App `cstpeace0191/todo-lab9` (Public) | 소스 코드 · Dockerfile · CI 워크플로 | 개발자의 코드 변경 | 개발자 |
-| Config `cstpeace0191/todo-lab-config` (Private) | **어느 환경에 어떤 이미지를 어떻게 띄울지** (매니페스트) | 승격 PR 머지 | CI 봇(PAT) · 승인자 |
+| Config `cstpeace0191/todo-lab-config_kustomize` (Public) | **어느 환경에 어떤 이미지를 어떻게 띄울지** (매니페스트) | 승격 PR 머지 | CI 봇(PAT) · 승인자 |
 
 - **Git 이 배포의 단일 기준(Single Source of Truth)** 입니다. 클러스터에 무엇이 떠 있어야 하는지는 이 저장소 main 만 보면 압니다.
 - **CI 는 클러스터에 접근하지 않습니다.** GitHub Actions 에 kubeconfig · 클러스터 자격 증명을 줄 필요가 없고, Argo CD 가 클러스터 **안에서** Git 을 Pull 합니다 (Pull 방식 GitOps).
 - 코드 커밋과 배포 이력이 분리됩니다. `git log` 가 곧 "언제 · 어느 환경에 · 어떤 SHA 를 배포했는가" 의 감사 기록이고, 롤백은 `git revert` 한 번입니다.
 - 매니페스트만 바뀌는 변경(메모리 · replica 등)에 앱 CI 를 다시 돌리지 않습니다.
-- Private 이므로 Argo CD 에는 **읽기 전용 PAT**, CI 에는 **쓰기 PAT(`CONFIG_REPO_TOKEN`)** 를 따로 줍니다 (최소 권한).
+- 현재 저장소는 **Public** 이라 Argo CD 가 인증 없이 clone 할 수 있습니다 (Private 으로 바꾸면 Argo CD 에 **읽기 전용 PAT** 등록 필요). CI 에는 **쓰기 PAT(`CONFIG_REPO_TOKEN`)** 를 따로 줍니다 (최소 권한).
 
 ### 1-2. `base` + `overlays` (Kustomize)
 
@@ -128,11 +128,13 @@ argocd login localhost:8080 --username admin --insecure
 
 ### 2-2. 읽기 전용 PAT 만들기
 
-이 저장소는 Private 이므로 Argo CD 의 repo-server 가 clone 할 권한이 필요합니다.
+> 이 절은 저장소가 **Private 일 때만** 필요합니다. 현재는 Public 이라 건너뛰고 2-3절의 저장소 등록 없이도 Argo CD 가 clone 합니다.
+
+Private 이면 Argo CD 의 repo-server 가 clone 할 권한이 필요합니다.
 
 1. GitHub → Settings → Developer settings → **Personal access tokens → Fine-grained tokens** → Generate new token
 2. Resource owner `cstpeace0191`, 만료 기간 설정
-3. Repository access: **Only select repositories** → `todo-lab-config`
+3. Repository access: **Only select repositories** → `todo-lab-config_kustomize`
 4. Permissions → Repository permissions → **Contents: Read-only** (Metadata: Read-only 는 자동)
 5. 생성된 `github_pat_…` 값을 복사 (다시 볼 수 없음)
 
@@ -143,7 +145,7 @@ argocd login localhost:8080 --username admin --insecure
 **CLI** — `--password` 를 빼면 프롬프트에 PAT 를 붙여 넣습니다 (셸 히스토리에 남지 않음).
 
 ```bash
-argocd repo add https://github.com/cstpeace0191/todo-lab-config.git --username cstpeace0191
+argocd repo add https://github.com/cstpeace0191/todo-lab-config_kustomize.git --username cstpeace0191
 argocd repo list            # CONNECTION STATUS: Successful
 ```
 
@@ -154,7 +156,7 @@ argocd repo list            # CONNECTION STATUS: Successful
 ```bash
 kubectl -n argocd create secret generic repo-todo-lab-config \
   --from-literal=type=git \
-  --from-literal=url=https://github.com/cstpeace0191/todo-lab-config.git \
+  --from-literal=url=https://github.com/cstpeace0191/todo-lab-config_kustomize.git \
   --from-literal=username=cstpeace0191 \
   --from-literal=password=<GitHub 에서 만든 PAT 값>
 kubectl -n argocd label secret repo-todo-lab-config argocd.argoproj.io/secret-type=repository
@@ -162,7 +164,7 @@ kubectl -n argocd label secret repo-todo-lab-config argocd.argoproj.io/secret-ty
 
 | 오류 | 원인 |
 |---|---|
-| `Write access to repository not granted` · `authentication required` | PAT 에 `todo-lab-config` 가 선택되지 않았거나 Contents 권한 없음 → PAT 수정 후 `argocd repo add … --upsert` |
+| `Write access to repository not granted` · `authentication required` | PAT 에 `todo-lab-config_kustomize` 가 선택되지 않았거나 Contents 권한 없음 → PAT 수정 후 `argocd repo add … --upsert` |
 | `invalid session: token signature is invalid` | 다른 Argo CD 인스턴스의 CLI 세션 → `argocd login` 다시 |
 
 ### 2-4. AppProject · ApplicationSet 적용
@@ -195,12 +197,12 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
       check-inputs → backend · client 테스트 → docker build + 스모크
         → publish : ghcr.io/cstpeace0191/todo-lab:<SHA> (+ :main)   [GITHUB_TOKEN]
                     GAR …/suntaechung-repo/todo-lab:<SHA>          [WIF, 선택]
-        → promote : todo-lab-config 를 checkout                     [CONFIG_REPO_TOKEN]
+        → promote : todo-lab-config_kustomize 를 checkout                     [CONFIG_REPO_TOKEN]
                     yq 로 overlays/dev/kustomization.yaml 의 newTag = <SHA>
                     브랜치 promote/dev-<SHA7> push → PR "promote(dev): todo-app <SHA7>"
       │
       ▼
- ③ todo-lab-config / validate.yml   (PR 검사: dev · stg · prod 렌더링 · 스키마 · lint)
+ ③ todo-lab-config_kustomize / validate.yml   (PR 검사: dev · stg · prod 렌더링 · 스키마 · lint)
       │
       ▼
  ④ 사람: PR 리뷰 · 머지  → main 커밋이 바뀜

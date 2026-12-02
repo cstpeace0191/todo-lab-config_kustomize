@@ -3,6 +3,15 @@ kind: Kustomization
 namespace: todo-stg
 resources:
   - ../../base
+  - ../../hooks/cleanup-previous      # Sync 성공 후 이전 단계(dev) 앱 삭제
+patches:
+  - target:
+      kind: Job
+      name: cleanup-previous-envs
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: dev
 labels:
   - pairs:
       app.kubernetes.io/environment: stg
