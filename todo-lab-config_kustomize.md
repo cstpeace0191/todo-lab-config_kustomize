@@ -299,7 +299,7 @@ kustomize edit set image ghcr.io/cstpeace0191/todo-lab=ghcr.io/cstpeace0191/todo
 
 ### 8-1. 왜 ApplicationSet 을 고치나
 
-`todo-dev` 등은 **ApplicationSet `todo` 가 만든** Application 입니다. UI 나 `argocd app set --sync-policy none` 으로 Application 을 직접 고쳐도 ApplicationSet 컨트롤러가 곧 원래 설정으로 되돌립니다. 그래서 원본인 ApplicationSet 의 `elements[].auto` 를 바꿉니다.
+`todo-dev` 등은 **ApplicationSet `todo-kustomize` 가 만든** Application 입니다. UI 나 `argocd app set --sync-policy none` 으로 Application 을 직접 고쳐도 ApplicationSet 컨트롤러가 곧 원래 설정으로 되돌립니다. 그래서 원본인 ApplicationSet 의 `elements[].auto` 를 바꿉니다.
 
 ```yaml
 # argocd/applicationset.yaml
@@ -320,9 +320,9 @@ generators:
 
 ```bash
 # elements 순서: 0 = dev, 1 = stg, 2 = prod
-kubectl -n argocd patch applicationset todo --type=json \
+kubectl -n argocd patch applicationset todo-kustomize --type=json \
   -p '[{"op":"replace","path":"/spec/generators/0/list/elements/0/auto","value":false}]'
-kubectl -n argocd patch applicationset todo --type=json \
+kubectl -n argocd patch applicationset todo-kustomize --type=json \
   -p '[{"op":"replace","path":"/spec/generators/0/list/elements/1/auto","value":false}]'
 ```
 
@@ -331,10 +331,10 @@ kubectl -n argocd patch applicationset todo --type=json \
 ### 8-3. 확인
 
 ```bash
-kubectl -n argocd get applicationset todo -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
+kubectl -n argocd get applicationset todo-kustomize -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
 # [{"auto":false,"env":"dev"},{"auto":false,"env":"stg"},{"auto":false,"env":"prod"}]
 
-kubectl -n argocd get app todo-dev -o jsonpath='{.spec.syncPolicy.automated}{"\n"}'   # 빈 값이면 수동
+kubectl -n argocd get app todo-kustomize-dev -o jsonpath='{.spec.syncPolicy.automated}{"\n"}'   # 빈 값이면 수동
 argocd app list                                                                     # SYNC POLICY 열이 Manual
 ```
 
@@ -351,12 +351,12 @@ argocd app list                                                                 
 반영하려면:
 
 ```bash
-argocd app sync todo-dev                         # 반영
-argocd app wait todo-dev --health --timeout 300  # Healthy 가 될 때까지 대기
-argocd app get todo-dev --refresh                # 머지 직후 Git 변경 즉시 감지
+argocd app sync todo-kustomize-dev                         # 반영
+argocd app wait todo-kustomize-dev --health --timeout 300  # Healthy 가 될 때까지 대기
+argocd app get todo-kustomize-dev --refresh                # 머지 직후 Git 변경 즉시 감지
 ```
 
-UI 에서는 앱 화면의 **SYNC → SYNCHRONIZE** 를 누릅니다. `prune` 이 필요하면 `argocd app sync todo-dev --prune`.
+UI 에서는 앱 화면의 **SYNC → SYNCHRONIZE** 를 누릅니다. `prune` 이 필요하면 `argocd app sync todo-kustomize-dev --prune`.
 
 > **Health 판정은 그대로입니다.** 수동 Sync 는 "언제 적용하나" 를 사람이 정할 뿐, Argo CD 가 Deployment 의 readiness probe 결과로 Healthy / Degraded 를 계속 판정하는 것은 바뀌지 않습니다. 판정 자체를 끄려면 `argocd.argoproj.io/ignore-healthcheck: "true"` 어노테이션이나 `argocd-cm` 의 `resource.customizations.health.*` 를 쓰지만, 권장하지 않습니다.
 
@@ -365,9 +365,9 @@ UI 에서는 앱 화면의 **SYNC → SYNCHRONIZE** 를 누릅니다. `prune` �
 - `kubectl patch` 는 **클러스터에만** 적용되는 임시 조치입니다. `kubectl apply -f argocd/applicationset.yaml` 을 다시 실행하거나 `todo-root`(App of Apps)가 `selfHeal` 로 동기화하면 Git 값(`auto: true`)으로 돌아갑니다. 지속하려면 `argocd/applicationset.yaml` 의 `auto` 를 고쳐 PR 로 머지합니다.
 - **자동 Sync 로 복귀**:
   ```bash
-  kubectl -n argocd patch applicationset todo --type=json \
+  kubectl -n argocd patch applicationset todo-kustomize --type=json \
     -p '[{"op":"replace","path":"/spec/generators/0/list/elements/0/auto","value":true}]'
-  kubectl -n argocd patch applicationset todo --type=json \
+  kubectl -n argocd patch applicationset todo-kustomize --type=json \
     -p '[{"op":"replace","path":"/spec/generators/0/list/elements/1/auto","value":true}]'
   ```
   켜는 순간 `selfHeal` 이 Git 상태와 다른 부분(예: 삭제된 리소스)을 복원합니다.
@@ -397,7 +397,7 @@ UI 에서는 앱 화면의 **SYNC → SYNCHRONIZE** 를 누릅니다. `prune` �
 todo-stg(또는 prod) Sync ─▶ 리소스 적용 ─▶ Healthy ─▶ PostSync Hook(Job) 실행
                                                        │
          Job: ① 이전 앱 Application 에 finalizer 보장
-              ② 클러스터 ApplicationSet `todo` 의 elements 에서 해당 env 항목 제거
+              ② 클러스터 ApplicationSet `todo-kustomize` 의 elements 에서 해당 env 항목 제거
                                                        │
          ApplicationSet 컨트롤러 ─▶ Application 삭제 ─▶ finalizer 가 Deployment · Service 까지 삭제
 ```
@@ -437,10 +437,10 @@ Job 안의 핵심 로직(요약):
 
 ```sh
 for E in $REMOVE_ENVS; do
-  kubectl -n argocd patch application "todo-$E" --type=merge -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
-  IDX=$(kubectl -n argocd get applicationset todo -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' | grep -nx "$E" | cut -d: -f1)
+  kubectl -n argocd patch application "$APP_PREFIX-$E" --type=merge -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
+  IDX=$(kubectl -n argocd get applicationset todo-kustomize -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' | grep -nx "$E" | cut -d: -f1)
   [ -z "$IDX" ] && continue                                   # 이미 없으면 건너뜀
-  kubectl -n argocd patch applicationset todo --type=json -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
+  kubectl -n argocd patch applicationset todo-kustomize --type=json -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
 done
 ```
 
@@ -452,8 +452,8 @@ Job 은 argocd 네임스페이스의 리소스를 고쳐야 해서 권한이 필
 
 | 권한 | 대상 | 동사 |
 |---|---|---|
-| `applicationsets` | `todo` 하나 (`resourceNames`) | `get`, `patch` |
-| `applications` | `todo-dev`, `todo-stg` 두 개만 | `get`, `patch` |
+| `applicationsets` | `todo-kustomize` 하나 (`resourceNames`) | `get`, `patch` |
+| `applications` | `todo-kustomize-dev`, `todo-kustomize-stg` 두 개만 | `get`, `patch` |
 
 - 이 권한은 ServiceAccount `env-cleanup` (todo-stg · todo-prod 네임스페이스)에만 바인딩됩니다.
 - AppProject 의 destination 이 `todo-*` 로 제한돼 있어 argocd 네임스페이스 리소스는 앱 매니페스트에 넣을 수 없습니다. 그래서 Role · RoleBinding 은 `argocd/` 폴더에서 관리합니다.
@@ -478,7 +478,7 @@ kubectl apply -f argocd/env-cleanup-rbac.yaml -f argocd/project.yaml -f argocd/a
 
 ```bash
 kubectl -n todo-stg get job,sa            # Sync 직후 Job 이 보이다가 성공하면 삭제됨
-kubectl -n argocd get applicationset todo -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
+kubectl -n argocd get applicationset todo-kustomize -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
 kubectl -n argocd get applications        # 이전 단계 앱이 사라졌는지
 ```
 
@@ -506,7 +506,7 @@ kubectl -n argocd get applications        # 이전 단계 앱이 사라졌는지
 
 **증상** — Argo CD UI 에서 `todo-dev` 등을 Delete 해도 잠시 뒤 같은 앱이 다시 나타납니다.
 
-**원인** — 이 앱들은 ApplicationSet `todo` 가 관리합니다. ApplicationSet 은 "`elements` 목록 = 있어야 할 앱" 규칙으로 동작하므로, 목록에 항목이 남아 있으면 앱을 지워도 **몇 초 안에 다시 만듭니다.** (컨트롤러 로그에 `created Application` 이 Delete 때마다 찍힘) 9-2절의 Hook 은 **Sync 성공 시에만** 항목을 제거하고, UI Delete 는 감지하지 않습니다.
+**원인** — 이 앱들은 ApplicationSet `todo-kustomize` 가 관리합니다. ApplicationSet 은 "`elements` 목록 = 있어야 할 앱" 규칙으로 동작하므로, 목록에 항목이 남아 있으면 앱을 지워도 **몇 초 안에 다시 만듭니다.** (컨트롤러 로그에 `created Application` 이 Delete 때마다 찍힘) 9-2절의 Hook 은 **Sync 성공 시에만** 항목을 제거하고, UI Delete 는 감지하지 않습니다.
 
 | 방법 | 결과 |
 |---|---|
@@ -517,9 +517,9 @@ kubectl -n argocd get applications        # 이전 단계 앱이 사라졌는지
 
 ```bash
 E=dev        # dev | stg | prod
-IDX=$(kubectl -n argocd get applicationset todo \
+IDX=$(kubectl -n argocd get applicationset todo-kustomize \
         -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' | grep -nx "$E" | cut -d: -f1)
-[ -n "$IDX" ] && kubectl -n argocd patch applicationset todo --type=json \
+[ -n "$IDX" ] && kubectl -n argocd patch applicationset todo-kustomize --type=json \
   -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
 ```
 
@@ -532,3 +532,28 @@ IDX=$(kubectl -n argocd get applicationset todo \
 **UI 에서 Delete 가 쓸모 있는 경우** — 앱을 지우면 ApplicationSet 이 **새로 만들기** 때문에, 상태가 꼬인 앱을 초기화하는 용도로는 쓸 수 있습니다. (finalizer 가 있어 배포된 리소스도 함께 지워지고, 새 앱은 수동 Sync 이므로 SYNC 를 눌러야 다시 배포됩니다.)
 
 > 이 구성에서는 "이전 단계 앱 삭제" 는 **Sync 성공 후 Hook(자동)** 또는 **위 명령(수동)** 으로 합니다. UI 의 Delete 로 영구 삭제하려면 ApplicationSet 을 쓰지 않고 앱을 독립 Application 으로 분리해야 하는데, 그러면 Hook 으로 이전 앱을 정리할 수 없게 됩니다.
+
+
+---
+
+## 10. Config 저장소 선택(`CONFIG_REPO`)에 따른 앱 자동 전환
+
+`todo-lab9` 워크플로의 `env.CONFIG_REPO` 를 바꿔 push 하면, Argo CD 가 이를 읽어 **비활성 저장소의 앱은 삭제하고 활성 저장소의 앱을 기동**합니다 (전체 설명 · 구조 · 설치 순서: `todo-lab9/ArgoCD-workflow.md` 6절).
+
+| 이 저장소가 | 클러스터 상태 |
+|---|---|
+| **활성** (`CONFIG_REPO: cstpeace0191/todo-lab-config_kustomize`) | ApplicationSet `todo-kustomize` → Application `todo-kustomize-dev`(자동 Sync) · `todo-kustomize-stg` · `todo-kustomize-prod`(수동 Sync) |
+| **비활성** (`…_helm` 가 활성) | `todo-kustomize` ApplicationSet 과 `todo-kustomize-*` 앱이 삭제됨 (리소스 포함) |
+
+**이 저장소에서 바뀐 것**
+
+| 파일 | 내용 |
+|---|---|
+| `argocd/applicationset.yaml` | ApplicationSet `todo` → **`todo-kustomize`**, Application `todo-{{.env}}` → **`todo-kustomize-{{.env}}`**, 라벨 `config: kustomize`, `auto` 는 **dev 만 true** (stg 가 자동이면 Sync 즉시 Hook 이 dev 를 삭제) |
+| `argocd/project.yaml` | `sourceRepos` 에 helm · kustomize 두 저장소 모두 허용 (전환 중 이전 저장소 앱이 삭제되는 동안에도 필요) |
+| `argocd/env-cleanup-rbac.yaml` | Hook 이 고칠 수 있는 이름: ApplicationSet `todo-kustomize`, Application `todo-kustomize-dev` · `todo-kustomize-stg` |
+| `hooks/cleanup-previous/job.yaml` | Hook 스크립트가 이름을 `APP_PREFIX` · `APPSET_NAME`(환경변수, 값 `todo-kustomize`)으로 받음 |
+
+- 이 문서의 명령어에 나오는 `argocd app … todo-kustomize-<env>` · `applicationset todo-kustomize` 는 이 이름 규칙을 따릅니다. 본문에서 `todo-dev` 처럼 줄여 쓴 곳은 **환경(네임스페이스)** 을 가리킵니다.
+- 전환하면 비활성 저장소의 **prod 도 삭제**됩니다 (LoadBalancer 외부 IP 해제, 서비스 중단 · 데이터 유실). 새 prod 는 수동 Sync 이고 IP 가 새로 할당됩니다.
+- 활성이 되는 저장소의 `main` 에 위 변경이 push 되어 있어야 합니다.
